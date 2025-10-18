@@ -1,0 +1,135 @@
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: 'Space Mono', monospace;
+    background: #000;
+    color: #fff;
+    overflow: hidden;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+#game-container {
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+}
+
+#hud {
+    position: absolute;
+    top: 20px;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: space-around;
+    padding: 0 20px;
+    font-size: 18px;
+    z-index: 10;
+}
+
+#gameCanvas {
+    border: 2px solid #333;
+    background: #000;
+    max-width: 90vw;
+    max-height: 70vh;
+}
+
+#joystick-zone {
+    position: absolute;
+    bottom: 40px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 150px;
+    height: 150px;
+    z-index: 100;
+}
+
+#game-over {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: rgba(0, 0, 0, 0.95);
+    border: 3px solid #fff;
+    padding: 40px;
+    text-align: center;
+    z-index: 1000;
+    min-width: 300px;
+}
+
+#game-over h1 {
+    font-size: 48px;
+    margin-bottom: 20px;
+}
+
+#game-over p {
+    font-size: 20px;
+    margin-bottom: 30px;
+}
+
+#restart-btn {
+    background: #fff;
+    color: #000;
+    border: none;
+    padding: 15px 40px;
+    font-size: 18px;
+    font-family: 'Space Mono', monospace;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+#restart-btn:hover {
+    background: #ddd;
+}
+
+#restart-btn:active {
+    transform: scale(0.95);
+}
+
+#instructions {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    text-align: center;
+    font-size: 14px;
+    opacity: 0.7;
+}
+
+.hidden {
+    display: none !important;
+}
+
+@media (max-width: 768px) {
+    #hud {
+        font-size: 16px;
+        top: 10px;
+    }
+    
+    #gameCanvas {
+        max-height: 60vh;
+    }
+    
+    #game-over {
+        padding: 30px 20px;
+        min-width: 250px;
+    }
+    
+    #game-over h1 {
+        font-size: 36px;
+    }
+    
+    #game-over p {
+        font-size: 16px;
+    }
+}
+
