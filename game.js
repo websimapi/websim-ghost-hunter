@@ -19,6 +19,11 @@ const MAZE_HEIGHT = 21;
 canvas.width = MAZE_WIDTH * CELL_SIZE;
 canvas.height = MAZE_HEIGHT * CELL_SIZE;
 
+// Input state
+const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+const keys = {};
+const joystickDirection = { x: 0, y: 0 };
+
 // Maze layout (1 = wall, 0 = path)
 const maze = [
     [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
