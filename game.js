@@ -44,28 +44,83 @@ const maze = [
     [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
 ];
 
-// Game state
-let ghost = { x: 9, y: 9, direction: { x: 0, y: 0 } };
-let pacman = { x: 9, y: 15, direction: { x: 1, y: 0 } };
-let dots = [];
-let gameRunning = false;
-let startTime = 0;
+// Multiplayer
+const room = new WebsimSocket();
+let isHost = false;
 
-// Input handling
-const keys = {};
-let joystickDirection = { x: 0, y: 0 };
-let isMobile = 'ontouchstart' in window;
+// Local player state
+let myGhost = { x: 9, y: 9, lastMove: 0 };
 
-// Initialize dots
-function initDots() {
-    dots = [];
+// Ghost colors
+const GHOST_COLORS = [
+    '#FF0000', // Red
+    '#00FFFF', // Cyan
+    '#FFB8FF', // Pink
+    '#FFB851', // Orange
+    '#00FF00', // Green
+    '#9D00FF', // Purple
+    '#FFFF00', // Yellow
+    '#FF69B4', // Hot Pink
+];
+
+function getRandomColor() {
+    return GHOST_COLORS[Math.floor(Math.random() * GHOST_COLORS.length)];
+}
+
+// Initialize multiplayer
+async function initMultiplayer() {
+    await room.initialize();
+    
+    // Set initial ghost position and color
+    const startX = 1 + Math.floor(Math.random() * 3);
+    const startY = 1 + Math.floor(Math.random() * 3);
+    myGhost.x = startX;
+    myGhost.y = startY;
+    
+    await room.updatePresence({
+        ghostX: startX,
+        ghostY: startY,
+        color: getRandomColor(),
+    });
+    
+    // First player becomes host
+    if (Object.keys(room.peers).length === 1) {
+        isHost = true;
+        initializeGameState();
+    }
+    
+    room.subscribeRoomState((state) => {
+        // Game state updated, re-render
+    });
+    
+    room.subscribePresence((presence) => {
+        // Player positions updated
+    });
+}
+
+// Initialize game state (host only)
+function initializeGameState() {
+    const dots = {};
     for (let y = 0; y < MAZE_HEIGHT; y++) {
         for (let x = 0; x < MAZE_WIDTH; x++) {
-            if (maze[y][x] === 0 && !(x === ghost.x && y === ghost.y) && !(x === pacman.x && y === pacman.y)) {
-                dots.push({ x, y });
+            if (maze[y][x] === 0) {
+                dots[`${x}-${y}`] = { x, y };
             }
         }
     }
+    
+    room.updateRoomState({
+        pacman: {
+            x: 9,
+            y: 15,
+            directionX: 1,
+            directionY: 0,
+            lastMove: 0,
+        },
+        dots: dots,
+        gameStartTime: Date.now(),
+        gameActive: true,
+    });
 }
 
 // Check if position is valid
@@ -74,16 +129,15 @@ function isValidMove(x, y) {
     return maze[y][x] === 0;
 }
 
-// Update ghost position
-function updateGhost(deltaTime) {
-    const speed = 4; // cells per second
+// Update local ghost position
+function updateMyGhost(deltaTime) {
+    const speed = 4;
     const moveInterval = 1000 / speed;
     
-    if (!ghost.lastMove) ghost.lastMove = 0;
-    ghost.lastMove += deltaTime;
+    myGhost.lastMove += deltaTime;
     
-    if (ghost.lastMove >= moveInterval) {
-        ghost.lastMove = 0;
+    if (myGhost.lastMove >= moveInterval) {
+        myGhost.lastMove = 0;
         
         let dx = 0, dy = 0;
         
@@ -100,28 +154,33 @@ function updateGhost(deltaTime) {
             if (keys['d'] || keys['ArrowRight']) dx = 1;
         }
         
-        const newX = ghost.x + dx;
-        const newY = ghost.y + dy;
+        const newX = myGhost.x + dx;
+        const newY = myGhost.y + dy;
         
         if (isValidMove(newX, newY)) {
-            ghost.x = newX;
-            ghost.y = newY;
+            myGhost.x = newX;
+            myGhost.y = newY;
+            
+            // Update presence
+            room.updatePresence({
+                ghostX: newX,
+                ghostY: newY,
+            });
         }
     }
 }
 
-// Simple Pacman AI
+// Update Pacman (host only)
 function updatePacman(deltaTime) {
+    if (!isHost || !room.roomState?.gameActive) return;
+    
+    const pacman = room.roomState.pacman;
     const speed = 4;
     const moveInterval = 1000 / speed;
     
-    if (!pacman.lastMove) pacman.lastMove = 0;
-    pacman.lastMove += deltaTime;
+    const timeSinceLastMove = Date.now() - (pacman.lastMove || 0);
     
-    if (pacman.lastMove >= moveInterval) {
-        pacman.lastMove = 0;
-        
-        // Get all valid directions
+    if (timeSinceLastMove >= moveInterval) {
         const directions = [
             { x: 1, y: 0 },
             { x: -1, y: 0 },
@@ -139,69 +198,88 @@ function updatePacman(deltaTime) {
         
         if (validMoves.length === 0) return;
         
-        // Calculate distance from ghost
-        const distToGhost = Math.abs(pacman.x - ghost.x) + Math.abs(pacman.y - ghost.y);
+        // Find closest ghost
+        let minDistToGhost = Infinity;
+        for (const clientId in room.presence) {
+            const ghost = room.presence[clientId];
+            if (ghost.ghostX !== undefined && ghost.ghostY !== undefined) {
+                const dist = Math.abs(pacman.x - ghost.ghostX) + Math.abs(pacman.y - ghost.ghostY);
+                minDistToGhost = Math.min(minDistToGhost, dist);
+            }
+        }
+        
         const DANGER_THRESHOLD = 5;
+        const chosenMove = selectBestMove(validMoves, minDistToGhost < DANGER_THRESHOLD, pacman);
         
-        // Use advanced AI
-        const chosenMove = selectBestMove(validMoves, distToGhost < DANGER_THRESHOLD);
+        // Check if pacman is on a dot
+        const dotKey = `${chosenMove.x}-${chosenMove.y}`;
+        const updates = {
+            pacman: {
+                x: chosenMove.x,
+                y: chosenMove.y,
+                directionX: chosenMove.dir.x,
+                directionY: chosenMove.dir.y,
+                lastMove: Date.now(),
+            }
+        };
         
-        pacman.direction = chosenMove.dir;
-        pacman.x = chosenMove.x;
-        pacman.y = chosenMove.y;
+        if (room.roomState.dots && room.roomState.dots[dotKey]) {
+            updates.dots = {
+                [dotKey]: null, // Remove the dot
+            };
+        }
         
-        // Collect dots
-        dots = dots.filter(dot => !(dot.x === pacman.x && dot.y === pacman.y));
+        room.updateRoomState(updates);
     }
 }
 
-// Advanced move selection using pathfinding and danger evaluation
-function selectBestMove(validMoves, isInDanger) {
+// Advanced move selection
+function selectBestMove(validMoves, isInDanger, pacman) {
     const movesWithScores = validMoves.map(move => {
-        const distToGhost = Math.abs(move.x - ghost.x) + Math.abs(move.y - ghost.y);
-        const hasDot = dots.some(dot => dot.x === move.x && dot.y === move.y);
+        // Find closest ghost to this position
+        let minDistToGhost = Infinity;
+        for (const clientId in room.presence) {
+            const ghost = room.presence[clientId];
+            if (ghost.ghostX !== undefined && ghost.ghostY !== undefined) {
+                const dist = Math.abs(move.x - ghost.ghostX) + Math.abs(move.y - ghost.ghostY);
+                minDistToGhost = Math.min(minDistToGhost, dist);
+            }
+        }
         
-        // Check escape routes - does this move lead to a dead end?
+        const dotKey = `${move.x}-${move.y}`;
+        const hasDot = room.roomState.dots && room.roomState.dots[dotKey];
+        
         const escapeRoutes = countEscapeRoutes(move.x, move.y);
-        
-        // Find nearest dot using BFS
         const nearestDotDist = findNearestDotDistance(move.x, move.y);
         
-        // Evaluate if this path leads away from ghost
-        const movingAway = distToGhost > Math.abs(pacman.x - ghost.x) + Math.abs(pacman.y - ghost.y);
+        const currentDistToGhost = Math.abs(pacman.x - move.x) + Math.abs(pacman.y - move.y);
+        const movingAway = minDistToGhost > currentDistToGhost;
         
         let score = 0;
         
         if (isInDanger) {
-            // Survival mode: prioritize escaping
-            score += distToGhost * 100; // Maximize distance from ghost
-            score += escapeRoutes * 50; // Prefer moves with more escape options
-            score += movingAway ? 30 : -30; // Reward moving away from ghost
-            score += hasDot ? 10 : 0; // Small bonus for dots
+            score += minDistToGhost * 100;
+            score += escapeRoutes * 50;
+            score += movingAway ? 30 : -30;
+            score += hasDot ? 10 : 0;
             
-            // Penalize dead ends heavily
             if (escapeRoutes <= 1) score -= 200;
         } else {
-            // Collection mode: balance dot collection and safety
-            score += distToGhost * 20; // Still maintain distance
-            score += hasDot ? 50 : 0; // Good bonus for dots
-            score -= nearestDotDist * 10; // Prefer moves toward dots
-            score += escapeRoutes * 15; // Prefer flexible positions
+            score += minDistToGhost * 20;
+            score += hasDot ? 50 : 0;
+            score -= nearestDotDist * 10;
+            score += escapeRoutes * 15;
             
-            // Avoid getting too close
-            if (distToGhost < 3) score -= 100;
+            if (minDistToGhost < 3) score -= 100;
         }
         
-        return { ...move, score, distToGhost };
+        return { ...move, score, minDistToGhost };
     });
     
-    // Sort by score and add slight randomness to avoid predictable patterns
     movesWithScores.sort((a, b) => b.score - a.score);
     
-    // 90% pick best, 10% pick second best (if available and not terrible)
     if (movesWithScores.length > 1 && Math.random() < 0.1) {
         const secondBest = movesWithScores[1];
-        // Only pick second best if it's not drastically worse
         if (secondBest.score > movesWithScores[0].score - 50) {
             return secondBest;
         }
@@ -210,7 +288,6 @@ function selectBestMove(validMoves, isInDanger) {
     return movesWithScores[0];
 }
 
-// Count number of escape routes from a position using BFS
 function countEscapeRoutes(x, y) {
     const directions = [
         { x: 1, y: 0 },
@@ -231,9 +308,8 @@ function countEscapeRoutes(x, y) {
     return routes;
 }
 
-// Find distance to nearest dot using BFS
 function findNearestDotDistance(startX, startY) {
-    if (dots.length === 0) return 999;
+    if (!room.roomState.dots || Object.keys(room.roomState.dots).length === 0) return 999;
     
     const queue = [{ x: startX, y: startY, dist: 0 }];
     const visited = new Set();
@@ -242,12 +318,11 @@ function findNearestDotDistance(startX, startY) {
     while (queue.length > 0) {
         const current = queue.shift();
         
-        // Check if this position has a dot
-        if (dots.some(dot => dot.x === current.x && dot.y === current.y)) {
+        const dotKey = `${current.x}-${current.y}`;
+        if (room.roomState.dots[dotKey]) {
             return current.dist;
         }
         
-        // Explore neighbors
         const directions = [
             { x: 1, y: 0 },
             { x: -1, y: 0 },
@@ -266,23 +341,31 @@ function findNearestDotDistance(startX, startY) {
             }
         }
         
-        // Limit search depth for performance
         if (current.dist > 15) break;
     }
     
-    return 999; // No dot found
+    return 999;
 }
 
-// Check collisions
+// Check collisions (host only)
 function checkCollisions() {
-    // Ghost catches Pacman
-    if (ghost.x === pacman.x && ghost.y === pacman.y) {
-        endGame(true);
+    if (!isHost || !room.roomState?.gameActive) return;
+    
+    const pacman = room.roomState.pacman;
+    
+    // Check if any ghost caught pacman
+    for (const clientId in room.presence) {
+        const ghost = room.presence[clientId];
+        if (ghost.ghostX === pacman.x && ghost.ghostY === pacman.y) {
+            endGame(clientId);
+            return;
+        }
     }
     
-    // Pacman collects all dots
-    if (dots.length === 0) {
-        endGame(false);
+    // Check if all dots collected
+    const dotsRemaining = room.roomState.dots ? Object.keys(room.roomState.dots).length : 0;
+    if (dotsRemaining === 0) {
+        endGame(null);
     }
 }
 
@@ -302,96 +385,121 @@ function render() {
     }
     
     // Draw dots
-    ctx.fillStyle = '#fff';
-    dots.forEach(dot => {
-        ctx.beginPath();
-        ctx.arc(
-            dot.x * CELL_SIZE + CELL_SIZE / 2,
-            dot.y * CELL_SIZE + CELL_SIZE / 2,
-            3,
-            0,
-            Math.PI * 2
-        );
-        ctx.fill();
-    });
+    if (room.roomState?.dots) {
+        ctx.fillStyle = '#fff';
+        for (const dotKey in room.roomState.dots) {
+            const dot = room.roomState.dots[dotKey];
+            if (dot) {
+                ctx.beginPath();
+                ctx.arc(
+                    dot.x * CELL_SIZE + CELL_SIZE / 2,
+                    dot.y * CELL_SIZE + CELL_SIZE / 2,
+                    3,
+                    0,
+                    Math.PI * 2
+                );
+                ctx.fill();
+            }
+        }
+    }
     
     // Draw Pacman
-    ctx.fillStyle = '#ffd700';
-    const pacX = pacman.x * CELL_SIZE + CELL_SIZE / 2;
-    const pacY = pacman.y * CELL_SIZE + CELL_SIZE / 2;
-    const radius = CELL_SIZE / 2.5;
+    if (room.roomState?.pacman) {
+        const pacman = room.roomState.pacman;
+        ctx.fillStyle = '#ffd700';
+        const pacX = pacman.x * CELL_SIZE + CELL_SIZE / 2;
+        const pacY = pacman.y * CELL_SIZE + CELL_SIZE / 2;
+        const radius = CELL_SIZE / 2.5;
+        
+        ctx.beginPath();
+        ctx.arc(pacX, pacY, radius, 0.2 * Math.PI, 1.8 * Math.PI);
+        ctx.lineTo(pacX, pacY);
+        ctx.fill();
+    }
     
-    ctx.beginPath();
-    ctx.arc(pacX, pacY, radius, 0.2 * Math.PI, 1.8 * Math.PI);
-    ctx.lineTo(pacX, pacY);
-    ctx.fill();
-    
-    // Draw ghost (player)
-    ctx.fillStyle = '#fff';
-    const ghostX = ghost.x * CELL_SIZE + CELL_SIZE / 2;
-    const ghostY = ghost.y * CELL_SIZE + CELL_SIZE / 2;
-    
-    // Ghost body
-    ctx.beginPath();
-    ctx.arc(ghostX, ghostY - 3, radius - 2, Math.PI, 0, true);
-    ctx.lineTo(ghostX + radius - 2, ghostY + radius);
-    ctx.lineTo(ghostX, ghostY + radius - 5);
-    ctx.lineTo(ghostX - radius + 2, ghostY + radius);
-    ctx.closePath();
-    ctx.fill();
-    
-    // Ghost eyes
-    ctx.fillStyle = '#000';
-    ctx.beginPath();
-    ctx.arc(ghostX - 5, ghostY - 3, 3, 0, Math.PI * 2);
-    ctx.arc(ghostX + 5, ghostY - 3, 3, 0, Math.PI * 2);
-    ctx.fill();
+    // Draw all ghosts
+    for (const clientId in room.presence) {
+        const ghost = room.presence[clientId];
+        if (ghost.ghostX !== undefined && ghost.ghostY !== undefined) {
+            const peer = room.peers[clientId];
+            const ghostX = ghost.ghostX * CELL_SIZE + CELL_SIZE / 2;
+            const ghostY = ghost.ghostY * CELL_SIZE + CELL_SIZE / 2;
+            const radius = CELL_SIZE / 2.5;
+            
+            // Ghost body
+            ctx.fillStyle = ghost.color || '#fff';
+            ctx.beginPath();
+            ctx.arc(ghostX, ghostY - 3, radius - 2, Math.PI, 0, true);
+            ctx.lineTo(ghostX + radius - 2, ghostY + radius);
+            ctx.lineTo(ghostX, ghostY + radius - 5);
+            ctx.lineTo(ghostX - radius + 2, ghostY + radius);
+            ctx.closePath();
+            ctx.fill();
+            
+            // Ghost eyes
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(ghostX - 5, ghostY - 3, 3, 0, Math.PI * 2);
+            ctx.arc(ghostX + 5, ghostY - 3, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Draw username above ghost
+            if (peer?.username) {
+                ctx.fillStyle = '#fff';
+                ctx.font = '12px Space Mono';
+                ctx.textAlign = 'center';
+                ctx.fillText(peer.username, ghostX, ghostY - radius - 8);
+            }
+        }
+    }
 }
 
 // Game loop
 let lastTime = 0;
 function gameLoop(currentTime) {
-    if (!gameRunning) return;
-    
     const deltaTime = currentTime - lastTime;
     lastTime = currentTime;
     
-    updateGhost(deltaTime);
+    updateMyGhost(deltaTime);
     updatePacman(deltaTime);
     checkCollisions();
     render();
     
     // Update HUD
-    dotsCountEl.textContent = dots.length;
-    timeCountEl.textContent = Math.floor((currentTime - startTime) / 1000);
+    if (room.roomState?.dots) {
+        dotsCountEl.textContent = Object.keys(room.roomState.dots).length;
+    }
+    if (room.roomState?.gameStartTime) {
+        timeCountEl.textContent = Math.floor((Date.now() - room.roomState.gameStartTime) / 1000);
+    }
     
     requestAnimationFrame(gameLoop);
 }
 
 // End game
-function endGame(ghostWon) {
-    gameRunning = false;
+function endGame(winnerClientId) {
+    room.updateRoomState({
+        gameActive: false,
+    });
+    
     gameOverEl.classList.remove('hidden');
     
-    if (ghostWon) {
-        resultTextEl.textContent = '👻 You Win!';
-        resultMessageEl.textContent = 'You caught Pacman!';
+    if (winnerClientId) {
+        const winner = room.peers[winnerClientId];
+        resultTextEl.textContent = '👻 Ghost Wins!';
+        resultMessageEl.textContent = `${winner?.username || 'A ghost'} caught Pacman!`;
     } else {
         resultTextEl.textContent = '😔 Game Over';
         resultMessageEl.textContent = 'Pacman ate all the dots!';
     }
 }
 
-// Start game
-function startGame() {
-    ghost = { x: 9, y: 9, direction: { x: 0, y: 0 }, lastMove: 0 };
-    pacman = { x: 9, y: 15, direction: { x: 1, y: 0 }, lastMove: 0 };
-    initDots();
-    gameRunning = true;
-    startTime = performance.now();
-    lastTime = startTime;
-    gameOverEl.classList.add('hidden');
-    requestAnimationFrame(gameLoop);
+// Restart game
+function restartGame() {
+    if (isHost) {
+        initializeGameState();
+        gameOverEl.classList.add('hidden');
+    }
 }
 
 // Input setup
@@ -426,16 +534,19 @@ if (isMobile) {
         joystickDirection.y = 0;
     });
     
-    controlTextEl.textContent = 'Use joystick to move';
+    controlTextEl.textContent = 'Use joystick to move your ghost';
 } else {
     document.getElementById('joystick-zone').style.display = 'none';
-    controlTextEl.textContent = 'Use WASD or Arrow Keys to move';
+    controlTextEl.textContent = 'Use WASD or Arrow Keys to move your ghost';
 }
 
 instructionsEl.classList.remove('hidden');
 
 // Restart button
-restartBtn.addEventListener('click', startGame);
+restartBtn.addEventListener('click', restartGame);
 
-// Start the game
-startGame();
+// Initialize and start
+initMultiplayer().then(() => {
+    lastTime = performance.now();
+    requestAnimationFrame(gameLoop);
+});
