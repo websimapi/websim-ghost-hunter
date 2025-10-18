@@ -431,21 +431,45 @@ function render() {
             const ghostY = ghost.ghostY * CELL_SIZE + CELL_SIZE / 2;
             const radius = CELL_SIZE / 2.5;
             
-            // Ghost body
+            // Ghost body with wavy bottom
             ctx.fillStyle = ghost.color || '#fff';
             ctx.beginPath();
-            ctx.arc(ghostX, ghostY - 3, radius - 2, Math.PI, 0, true);
-            ctx.lineTo(ghostX + radius - 2, ghostY + radius);
-            ctx.lineTo(ghostX, ghostY + radius - 5);
-            ctx.lineTo(ghostX - radius + 2, ghostY + radius);
+            // Rounded top
+            ctx.arc(ghostX, ghostY - 4, radius, Math.PI, 0, true);
+            // Right side
+            ctx.lineTo(ghostX + radius, ghostY + radius - 4);
+            // Wavy bottom
+            const waveCount = 3;
+            const waveWidth = (radius * 2) / waveCount;
+            for (let i = 0; i < waveCount; i++) {
+                const x1 = ghostX + radius - (i * waveWidth);
+                const x2 = ghostX + radius - ((i + 0.5) * waveWidth);
+                const x3 = ghostX + radius - ((i + 1) * waveWidth);
+                ctx.quadraticCurveTo(x1, ghostY + radius, x2, ghostY + radius - 4);
+                ctx.quadraticCurveTo(x2, ghostY + radius - 4, x3, ghostY + radius);
+            }
+            // Left side
+            ctx.lineTo(ghostX - radius, ghostY - 4);
             ctx.closePath();
             ctx.fill();
             
-            // Ghost eyes
-            ctx.fillStyle = '#000';
+            // Add subtle outline
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.3)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            
+            // Ghost eyes - white background
+            ctx.fillStyle = '#fff';
             ctx.beginPath();
-            ctx.arc(ghostX - 5, ghostY - 3, 3, 0, Math.PI * 2);
-            ctx.arc(ghostX + 5, ghostY - 3, 3, 0, Math.PI * 2);
+            ctx.arc(ghostX - 6, ghostY - 3, 5, 0, Math.PI * 2);
+            ctx.arc(ghostX + 6, ghostY - 3, 5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Ghost eyes - blue pupils
+            ctx.fillStyle = '#0066ff';
+            ctx.beginPath();
+            ctx.arc(ghostX - 6, ghostY - 3, 3, 0, Math.PI * 2);
+            ctx.arc(ghostX + 6, ghostY - 3, 3, 0, Math.PI * 2);
             ctx.fill();
             
             // Draw username above ghost
@@ -453,7 +477,7 @@ function render() {
                 ctx.fillStyle = '#fff';
                 ctx.font = '12px Space Mono';
                 ctx.textAlign = 'center';
-                ctx.fillText(peer.username, ghostX, ghostY - radius - 8);
+                ctx.fillText(peer.username, ghostX, ghostY - radius - 10);
             }
         }
     }
