@@ -121,37 +121,49 @@ function updatePacman(deltaTime) {
     if (pacman.lastMove >= moveInterval) {
         pacman.lastMove = 0;
         
-        // Try to continue in current direction
-        let newX = pacman.x + pacman.direction.x;
-        let newY = pacman.y + pacman.direction.y;
+        // Get all valid directions
+        const directions = [
+            { x: 1, y: 0 },
+            { x: -1, y: 0 },
+            { x: 0, y: 1 },
+            { x: 0, y: -1 }
+        ];
         
-        // If can't continue, choose random valid direction
-        if (!isValidMove(newX, newY)) {
-            const directions = [
-                { x: 1, y: 0 },
-                { x: -1, y: 0 },
-                { x: 0, y: 1 },
-                { x: 0, y: -1 }
-            ];
-            
-            const validDirs = directions.filter(dir => 
-                isValidMove(pacman.x + dir.x, pacman.y + dir.y)
-            );
-            
-            if (validDirs.length > 0) {
-                pacman.direction = validDirs[Math.floor(Math.random() * validDirs.length)];
-                newX = pacman.x + pacman.direction.x;
-                newY = pacman.y + pacman.direction.y;
-            }
-        }
+        const validMoves = directions
+            .map(dir => ({
+                dir,
+                x: pacman.x + dir.x,
+                y: pacman.y + dir.y
+            }))
+            .filter(move => isValidMove(move.x, move.y));
         
-        if (isValidMove(newX, newY)) {
-            pacman.x = newX;
-            pacman.y = newY;
+        if (validMoves.length === 0) return;
+        
+        // Calculate distance from ghost for each move
+        const movesWithScores = validMoves.map(move => {
+            const distToGhost = Math.abs(move.x - ghost.x) + Math.abs(move.y - ghost.y);
+            const hasDot = dots.some(dot => dot.x === move.x && dot.y === move.y);
             
-            // Collect dots
-            dots = dots.filter(dot => !(dot.x === pacman.x && dot.y === pacman.y));
-        }
+            // Score: prioritize distance from ghost, bonus for dots
+            const score = distToGhost * 10 + (hasDot ? 5 : 0);
+            
+            return { ...move, score };
+        });
+        
+        // Sort by score (higher is better) and pick best move
+        movesWithScores.sort((a, b) => b.score - a.score);
+        
+        // Add some randomness - 80% pick best, 20% pick second best
+        const chosenMove = Math.random() < 0.8 && movesWithScores.length > 0
+            ? movesWithScores[0]
+            : movesWithScores[Math.min(1, movesWithScores.length - 1)];
+        
+        pacman.direction = chosenMove.dir;
+        pacman.x = chosenMove.x;
+        pacman.y = chosenMove.y;
+        
+        // Collect dots
+        dots = dots.filter(dot => !(dot.x === pacman.x && dot.y === pacman.y));
     }
 }
 
@@ -321,4 +333,3 @@ restartBtn.addEventListener('click', startGame);
 
 // Start the game
 startGame();
-
