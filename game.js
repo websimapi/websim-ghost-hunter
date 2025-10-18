@@ -139,24 +139,12 @@ function updatePacman(deltaTime) {
         
         if (validMoves.length === 0) return;
         
-        // Calculate distance from ghost for each move
-        const movesWithScores = validMoves.map(move => {
-            const distToGhost = Math.abs(move.x - ghost.x) + Math.abs(move.y - ghost.y);
-            const hasDot = dots.some(dot => dot.x === move.x && dot.y === move.y);
-            
-            // Score: prioritize distance from ghost, bonus for dots
-            const score = distToGhost * 10 + (hasDot ? 5 : 0);
-            
-            return { ...move, score };
-        });
+        // Calculate distance from ghost
+        const distToGhost = Math.abs(pacman.x - ghost.x) + Math.abs(pacman.y - ghost.y);
+        const DANGER_THRESHOLD = 5;
         
-        // Sort by score (higher is better) and pick best move
-        movesWithScores.sort((a, b) => b.score - a.score);
-        
-        // Add some randomness - 80% pick best, 20% pick second best
-        const chosenMove = Math.random() < 0.8 && movesWithScores.length > 0
-            ? movesWithScores[0]
-            : movesWithScores[Math.min(1, movesWithScores.length - 1)];
+        // Use advanced AI
+        const chosenMove = selectBestMove(validMoves, distToGhost < DANGER_THRESHOLD);
         
         pacman.direction = chosenMove.dir;
         pacman.x = chosenMove.x;
@@ -165,6 +153,124 @@ function updatePacman(deltaTime) {
         // Collect dots
         dots = dots.filter(dot => !(dot.x === pacman.x && dot.y === pacman.y));
     }
+}
+
+// Advanced move selection using pathfinding and danger evaluation
+function selectBestMove(validMoves, isInDanger) {
+    const movesWithScores = validMoves.map(move => {
+        const distToGhost = Math.abs(move.x - ghost.x) + Math.abs(move.y - ghost.y);
+        const hasDot = dots.some(dot => dot.x === move.x && dot.y === move.y);
+        
+        // Check escape routes - does this move lead to a dead end?
+        const escapeRoutes = countEscapeRoutes(move.x, move.y);
+        
+        // Find nearest dot using BFS
+        const nearestDotDist = findNearestDotDistance(move.x, move.y);
+        
+        // Evaluate if this path leads away from ghost
+        const movingAway = distToGhost > Math.abs(pacman.x - ghost.x) + Math.abs(pacman.y - ghost.y);
+        
+        let score = 0;
+        
+        if (isInDanger) {
+            // Survival mode: prioritize escaping
+            score += distToGhost * 100; // Maximize distance from ghost
+            score += escapeRoutes * 50; // Prefer moves with more escape options
+            score += movingAway ? 30 : -30; // Reward moving away from ghost
+            score += hasDot ? 10 : 0; // Small bonus for dots
+            
+            // Penalize dead ends heavily
+            if (escapeRoutes <= 1) score -= 200;
+        } else {
+            // Collection mode: balance dot collection and safety
+            score += distToGhost * 20; // Still maintain distance
+            score += hasDot ? 50 : 0; // Good bonus for dots
+            score -= nearestDotDist * 10; // Prefer moves toward dots
+            score += escapeRoutes * 15; // Prefer flexible positions
+            
+            // Avoid getting too close
+            if (distToGhost < 3) score -= 100;
+        }
+        
+        return { ...move, score, distToGhost };
+    });
+    
+    // Sort by score and add slight randomness to avoid predictable patterns
+    movesWithScores.sort((a, b) => b.score - a.score);
+    
+    // 90% pick best, 10% pick second best (if available and not terrible)
+    if (movesWithScores.length > 1 && Math.random() < 0.1) {
+        const secondBest = movesWithScores[1];
+        // Only pick second best if it's not drastically worse
+        if (secondBest.score > movesWithScores[0].score - 50) {
+            return secondBest;
+        }
+    }
+    
+    return movesWithScores[0];
+}
+
+// Count number of escape routes from a position using BFS
+function countEscapeRoutes(x, y) {
+    const directions = [
+        { x: 1, y: 0 },
+        { x: -1, y: 0 },
+        { x: 0, y: 1 },
+        { x: 0, y: -1 }
+    ];
+    
+    let routes = 0;
+    for (const dir of directions) {
+        const newX = x + dir.x;
+        const newY = y + dir.y;
+        if (isValidMove(newX, newY)) {
+            routes++;
+        }
+    }
+    
+    return routes;
+}
+
+// Find distance to nearest dot using BFS
+function findNearestDotDistance(startX, startY) {
+    if (dots.length === 0) return 999;
+    
+    const queue = [{ x: startX, y: startY, dist: 0 }];
+    const visited = new Set();
+    visited.add(`${startX},${startY}`);
+    
+    while (queue.length > 0) {
+        const current = queue.shift();
+        
+        // Check if this position has a dot
+        if (dots.some(dot => dot.x === current.x && dot.y === current.y)) {
+            return current.dist;
+        }
+        
+        // Explore neighbors
+        const directions = [
+            { x: 1, y: 0 },
+            { x: -1, y: 0 },
+            { x: 0, y: 1 },
+            { x: 0, y: -1 }
+        ];
+        
+        for (const dir of directions) {
+            const newX = current.x + dir.x;
+            const newY = current.y + dir.y;
+            const key = `${newX},${newY}`;
+            
+            if (isValidMove(newX, newY) && !visited.has(key)) {
+                visited.add(key);
+                queue.push({ x: newX, y: newY, dist: current.dist + 1 });
+            }
+        }
+        
+        // Limit search depth for performance
+        if (current.dist > 15) break;
+    }
+    
+    return 999; // No dot found
 }
 
 // Check collisions
