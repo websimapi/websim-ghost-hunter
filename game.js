@@ -76,7 +76,7 @@ function isValidMove(x, y) {
 
 // Update ghost position
 function updateGhost(deltaTime) {
-    const speed = 5; // cells per second
+    const speed = 4; // cells per second
     const moveInterval = 1000 / speed;
     
     if (!ghost.lastMove) ghost.lastMove = 0;
@@ -112,7 +112,7 @@ function updateGhost(deltaTime) {
 
 // Simple Pacman AI
 function updatePacman(deltaTime) {
-    const speed = 3;
+    const speed = 4;
     const moveInterval = 1000 / speed;
     
     if (!pacman.lastMove) pacman.lastMove = 0;
