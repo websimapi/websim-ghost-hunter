@@ -1,4 +1,4 @@
-import { isValidMove, MOVE_SPEED, DANGER_THRESHOLD } from './constants.js';
+import { isValidMove, MOVE_SPEED, DANGER_THRESHOLD, wrapCoordinates } from './constants.js';
 
 export class PacmanAI {
     constructor(multiplayer) {
@@ -21,11 +21,17 @@ export class PacmanAI {
             ];
 
             const validMoves = directions
-                .map(dir => ({
-                    dir,
-                    x: pacman.x + dir.x,
-                    y: pacman.y + dir.y
-                }))
+                .map(dir => {
+                    let x = pacman.x + dir.x;
+                    let y = pacman.y + dir.y;
+                    // Apply wrapping for tunnel
+                    const wrapped = wrapCoordinates(x, y);
+                    return {
+                        dir,
+                        x: wrapped.x,
+                        y: wrapped.y
+                    };
+                })
                 .filter(move => isValidMove(move.x, move.y));
 
             if (validMoves.length === 0) return;
@@ -128,8 +134,12 @@ export class PacmanAI {
 
         let routes = 0;
         for (const dir of directions) {
-            const newX = x + dir.x;
-            const newY = y + dir.y;
+            let newX = x + dir.x;
+            let newY = y + dir.y;
+            // Apply wrapping for tunnel
+            const wrapped = wrapCoordinates(newX, newY);
+            newX = wrapped.x;
+            newY = wrapped.y;
             if (isValidMove(newX, newY)) {
                 routes++;
             }
@@ -161,8 +171,12 @@ export class PacmanAI {
             ];
 
             for (const dir of directions) {
-                const newX = current.x + dir.x;
-                const newY = current.y + dir.y;
+                let newX = current.x + dir.x;
+                let newY = current.y + dir.y;
+                // Apply wrapping for tunnel
+                const wrapped = wrapCoordinates(newX, newY);
+                newX = wrapped.x;
+                newY = wrapped.y;
                 const key = `${newX},${newY}`;
 
                 if (isValidMove(newX, newY) && !visited.has(key)) {

@@ -2,7 +2,7 @@ import { MultiplayerManager } from './multiplayer.js';
 import { PacmanAI } from './pacman-ai.js';
 import { Renderer } from './rendering.js';
 import { InputManager } from './input.js';
-import { isValidMove, MOVE_SPEED, CELL_SIZE, MAZE_WIDTH, MAZE_HEIGHT } from './constants.js';
+import { isValidMove, MOVE_SPEED, CELL_SIZE, MAZE_WIDTH, MAZE_HEIGHT, wrapCoordinates } from './constants.js';
 
 // DOM elements
 const canvas = document.getElementById('gameCanvas');
@@ -38,8 +38,13 @@ function updateMyGhost(deltaTime) {
         myGhost.lastMove = 0;
         
         const { dx, dy } = input.getDirection();
-        const newX = myGhost.x + dx;
-        const newY = myGhost.y + dy;
+        let newX = myGhost.x + dx;
+        let newY = myGhost.y + dy;
+        
+        // Apply wrapping for tunnel
+        const wrapped = wrapCoordinates(newX, newY);
+        newX = wrapped.x;
+        newY = wrapped.y;
         
         if (isValidMove(newX, newY)) {
             myGhost.x = newX;
